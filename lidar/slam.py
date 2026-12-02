@@ -18,15 +18,24 @@ def tilt_deg(sens):
     return math.degrees(math.acos(max(-1.0, min(1.0, math.cos(sens["roll"]) * math.cos(sens["pitch"])))))
 
 
+def vertical_range(sens):
+    """Senkrechter Abstand Höhenmesser -> Fläche darunter (Neigung herausgerechnet), sonst None."""
+    if not sens or sens.get("range") is None or sens["range"] <= 0.02:
+        return None
+    c = 1.0
+    if sens.get("roll") is not None:
+        c = math.cos(sens["roll"]) * math.cos(sens["pitch"])
+    return sens["range"] * c
+
+
 def sensor_height(sens):
-    """Höhe des LiDARs über dem Boden: Höhenmesser (mit Neigung), sonst EKF, sonst None."""
+    """Höhe des LiDARs über der Fläche darunter: Höhenmesser (mit Neigung), sonst EKF, sonst None.
+    Über einem Tisch ist das die Höhe über dem Tisch - die Höhe über dem Boden liefert ground.py."""
     if not sens:
         return None
-    if sens.get("range") is not None and sens["range"] > 0.02:
-        c = 1.0
-        if sens.get("roll") is not None:
-            c = math.cos(sens["roll"]) * math.cos(sens["pitch"])
-        return sens["range"] * c + LIDAR_ABOVE_RANGEFINDER
+    r = vertical_range(sens)
+    if r is not None:
+        return r + LIDAR_ABOVE_RANGEFINDER
     if sens.get("ekf_z") is not None:
         return -sens["ekf_z"]
     return None

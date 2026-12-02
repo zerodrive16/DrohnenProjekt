@@ -74,6 +74,23 @@ MIN_HITS_LOGODDS = 1.5   # ab hier gilt eine Zelle einer Schicht als belegt (3D-
 # ======================================================================
 
 # ======================================================================
+# Boden und Tische aus dem Höhenmesser (ground.py)
+# ======================================================================
+GROUND_STEP = 0.25       # m, springt der Höhenmesser zwischen zwei Scans um mehr, ist das eine
+                         # Kante (Tisch), kein Steigen/Sinken (0,25 m in 0,16 s = 1,5 m/s)
+GROUND_SNAP = 0.08       # m, Flächenhöhe näher an 0 -> genau 0 (Boden), damit sich nichts aufsummiert
+GROUND_MAX_GAP = 1.0     # s, längere Lücke im Höhenmesser -> Sprung nicht auswerten
+GROUND_CONFIRM = 3       # Scans in Folge über einer tieferen Fläche als der Start -> das ist der Boden
+                         # (Start war z. B. auf einem Tisch); einzelne Ausreißer lösen nichts aus
+GROUND_FOOTPRINT = 0.10  # m, Radius des Messflecks, der in die Bodenkarte eingetragen wird
+OBJECT_MIN_H = 0.25      # m, Fläche mindestens so hoch über dem Boden = Objekt (Tisch, Kiste)
+OBJECT_MAX_H = 2.5       # m, höhere "Flächen" sind Messfehler
+OBJECT_MIN_AREA = 0.04   # m², kleinere erhöhte Flecken ignorieren
+OBJECT_MERGE_DIST = 0.30 # m, erhöhte Flächen mit kleinerem Abstand = ein Objekt (mehrere Überflüge)
+FLOOR_FREE_LOGODDS = -1.0  # freie Zellen der 2D-Karte werden in 3D als Boden gezeichnet
+# ======================================================================
+
+# ======================================================================
 # Flugcontroller-Gierwinkel als Vorhersage (abschaltbar mit --no-fc)
 # ======================================================================
 USE_FC = True            # FC-Gierwinkel nutzen, wenn vorhanden

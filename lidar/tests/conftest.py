@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 LIDAR = TESTS.parent
 sys.path[:0] = [str(LIDAR), str(TESTS)]
 
-ENV = dict(os.environ, PYTHONPATH=os.pathsep.join([str(LIDAR), str(TESTS)]))
+ENV = dict(os.environ, PYTHONPATH=os.pathsep.join([str(LIDAR), str(TESTS)]), PYTHONIOENCODING="utf-8")
 
 
 def _sim(script, out, *args):
@@ -37,6 +37,8 @@ def sims(tmp_path_factory):
         "s3d":      ("sim3d.py", "s3d.pkl", ()),
         "tilt12":   ("sim_tilt.py", "tilt12.bin", ("--tilt", 12)),
         "beginner": ("sim_beginner.py", "beg.bin", ("--yaw-max", 400, "--seed", 2)),
+        "table":    ("sim_table.py", "table.bin", ()),
+        "table_start": ("sim_table.py", "table_start.bin", ("--start-tisch",)),
     }
 
     def get(name):
@@ -52,7 +54,7 @@ def run_main(replay, out_dir, *flags):
     prefix = Path(out_dir) / "k"
     r = subprocess.run([sys.executable, str(LIDAR / "main.py"), "--replay", str(replay), "--speed", "0",
                         "--no-gui", "--save", str(prefix), *flags],
-                       env=ENV, capture_output=True, text=True, timeout=900)
+                       env=ENV, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     assert r.returncode == 0, r.stdout + r.stderr
     return str(prefix), r.stdout
 

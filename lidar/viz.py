@@ -6,9 +6,12 @@ import numpy as np
 
 from config import *  # noqa: F401,F403
 
-def draw(grid, pose, traj, scan_world, info):
+def draw(grid, pose, traj, scan_world, info, raised=None):
+    """raised = Maske erhöhter Flächen aus ground.py (Tische), wird orange eingezeichnet."""
     img = cv2.cvtColor(grid.image(), cv2.COLOR_GRAY2BGR)
     n = grid.n
+    if raised is not None and raised.shape == (n, n):
+        img[np.flipud(raised)] = (0, 140, 255)
 
     def px(xy):
         c = grid.to_cell(np.atleast_2d(xy))
@@ -33,8 +36,10 @@ def draw(grid, pose, traj, scan_world, info):
     return view
 
 
-def show_3d(points, traj_xy=None):
-    """3D-Ansicht: open3d, falls installiert, sonst matplotlib."""
+def show_3d(points, traj_xy=None, floor=None):
+    """3D-Ansicht: open3d, falls installiert, sonst matplotlib. floor = Bodenpunkte (ground.py)."""
+    if floor is not None and len(floor):
+        points = np.vstack((points, floor)) if len(points) else floor
     if len(points) == 0:
         print("Noch keine 3D-Punkte.")
         return

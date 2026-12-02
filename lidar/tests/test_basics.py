@@ -111,3 +111,60 @@ def test_ausgabeordner(tmp_path, monkeypatch):
     assert rec.startswith(str(tmp_path / "karten")) and rec.endswith("roh.pkl")
     prefix, _ = maps.output_paths(str(tmp_path / "x" / "meine"), None, "karte")
     assert prefix == str(tmp_path / "x" / "meine")
+
+
+def test_boden_kante_erkennt_tisch():
+    """Höhenmesser springt über dem Tisch um 0,75 m: LiDAR-Höhe bleibt gleich, Fläche = Tisch.
+    Langsames Steigen ist keine Kante. Ein einzelner Ausreißer hebt sich wieder auf."""
+    from ground import GroundTracker
+    g = GroundTracker()
+    seq = [1.0 + 0.01 * i for i in range(20)]           # langsam steigen: 1,00 ... 1,19 m
+    seq += [1.19 - 0.75] * 10                            # über dem Tisch
+    seq += [1.19] * 5                                    # wieder über dem Boden
+    seq += [8.0] + [1.19] * 3                            # Ausreißer (Messfehler)
+    out = [g.update(i / 6.0, {"range": r, "roll": None}) for i, r in enumerate(seq)]
+    h = np.array([o[0] for o in out]) - config.LIDAR_ABOVE_RANGEFINDER
+    ground = np.array([o[1] for o in out])
+    assert np.allclose(h[:20], seq[:20])                 # Steigen wird nicht als Kante gedeutet
+    assert np.all(ground[:20] == 0.0)
+    assert np.allclose(ground[20:30], 0.75) and np.allclose(h[20:30], 1.19)
+    assert np.all(ground[30:35] == 0.0)
+    assert np.all(ground[-3:] == 0.0)
+    assert g.update(100.0, {"range": None}) == (None, None)   # ohne Höhenmesser keine Bodeninfo
+
+
+def test_bodenkarte_findet_tisch():
+    from ground import GroundMap
+    gm = GroundMap()
+    for x in np.arange(0.0, 3.0, 0.05):
+        for y in (0.0, 0.3):                             # zwei Überflüge über denselben Tisch
+            gm.add((x, y), 0.75 if 1.0 <= x <= 2.0 else 0.0)
+        gm.add((x, 2.0), 0.40 if 2.0 <= x <= 2.5 else 0.0)   # Kiste, weit weg
+    gm.add((5.0, 5.0), 7.0)                              # Messfehler wird ignoriert
+    objs = gm.objects()
+    assert len(objs) == 2
+    o = objs[0]
+    assert abs(o["hoehe"] - 0.75) < 0.01 and abs(o["x"] - 1.5) < 0.1 and abs(o["breite"] - 1.2) < 0.15
+    assert abs(o["y"] - 0.15) < 0.05
+    assert abs(objs[1]["hoehe"] - 0.40) < 0.01
+
+
+def test_start_vom_tisch():
+    """Start auf dem Tisch: automatisch wird die tiefere Fläche zum Boden (nach 3 Scans),
+    ein einzelner Ausreißer nach unten löst das nicht aus. Mit start_height gilt die Angabe."""
+    from ground import GroundTracker
+    S = lambda r: {"range": r, "roll": None}
+    g = GroundTracker()
+    out = [g.update(i / 6.0, S(r)) for i, r in enumerate([0.45] * 5 + [8.0] + [0.45] * 3)]
+    assert g.total_shift == 0.0 and out[-1][1] == 0.0          # Ausreißer: nichts passiert
+    shifts = []
+    for i, r in enumerate([1.20] * 5 + [0.45] * 3):              # runter vom Tisch, wieder rauf
+        out = g.update(2.0 + i / 6.0, S(r))
+        shifts.append(g.last_shift)
+    assert abs(sum(shifts) - 0.75) < 1e-6 and shifts[2] > 0      # beim 3. Scan über dem Boden
+    assert abs(g.total_shift - 0.75) < 1e-6
+    assert abs(out[1] - 0.75) < 1e-6 and abs(out[0] - config.LIDAR_ABOVE_RANGEFINDER - 1.20) < 1e-6
+
+    g = GroundTracker(start_height=0.75)
+    assert abs(g.update(0.0, S(0.45))[1] - 0.75) < 1e-6
+    assert g.update(0.2, S(1.20))[1] == 0.0 and g.update(0.4, S(1.20))[1] == 0.0

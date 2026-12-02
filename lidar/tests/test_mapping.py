@@ -153,3 +153,45 @@ def test_aufzeichnung_wieder_abspielbar(sims, tmp_path, flags):
     assert open(p1 + suffix).read() == open(p2 + suffix).read()
     with open(rec, "rb") as f:
         assert all(len(item) == 5 for item in pickle.load(f))
+
+
+# ---------------------------------------------------------------- Boden / Tische
+
+def test_tisch_wird_erkannt(sims, tmp_path):
+    """Flug über den Tisch (Höhenmesser): Tisch in _objekte.csv an der richtigen Stelle,
+    Wände bleiben trotz kürzerer Höhenmesser-Werte über dem Tisch auf der richtigen Höhe."""
+    rec = sims("table")
+    prefix, out = run_main(rec, tmp_path, "--3d")
+    assert out.count("Kante unter der Drohne") == 6          # 3x hoch, 3x runter
+    gt = np.load(str(rec) + ".gt.npy")
+    est, idx = load_traj(prefix + "_2d_trajectory.csv")
+    mu_e, R, mu_g, _ = align(est, gt[idx, :2])
+    objs = np.loadtxt(prefix + "_objekte.csv", delimiter=",", skiprows=1, ndmin=2)
+    assert len(objs) == 1
+    x, y = (objs[0, :2] - mu_e) @ R.T + mu_g
+    print(f"Tisch: ({x:.2f}, {y:.2f}) m, {objs[0, 2]:.2f} m hoch")
+    assert 1.0 <= x <= 2.6 and 1.0 <= y <= 1.8                # echter Tisch: 1..2,6 x 1..1,8
+    assert abs(objs[0, 2] - 0.75) < 0.05
+    hits, n = surface_hits(prefix + ".ply", lambda xy: (xy - mu_e) @ R.T + mu_g)
+    print(f"3D über Tisch: {hits:.0%} von {n} Punkten an echten Flächen")
+    assert hits > 0.80
+    floor = open(prefix + "_boden.ply").read()
+    assert "element vertex" in floor
+
+
+@pytest.mark.parametrize("flags", [(), ("--start-hoehe", "0.75")], ids=["automatisch", "angegeben"])
+def test_start_vom_tisch(sims, tmp_path, flags):
+    """Start mitten auf dem Tisch: Tisch wird trotzdem mit 0,75 m erkannt, Wände auf richtiger Höhe."""
+    rec = sims("table_start")
+    prefix, out = run_main(rec, tmp_path, "--3d", *flags)
+    assert ("um +0.75 m korrigiert" in out) == (not flags)
+    gt = np.load(str(rec) + ".gt.npy")
+    est, idx = load_traj(prefix + "_2d_trajectory.csv")
+    mu_e, R, mu_g, _ = align(est, gt[idx, :2])
+    objs = np.loadtxt(prefix + "_objekte.csv", delimiter=",", skiprows=1, ndmin=2)
+    assert len(objs) == 1
+    x, y = (objs[0, :2] - mu_e) @ R.T + mu_g
+    assert 1.0 <= x <= 2.6 and 1.0 <= y <= 1.8 and abs(objs[0, 2] - 0.75) < 0.05
+    hits, n = surface_hits(prefix + ".ply", lambda xy: (xy - mu_e) @ R.T + mu_g)
+    print(f"Start vom Tisch {flags}: {hits:.0%} von {n} Punkten an echten Flächen")
+    assert hits > 0.80

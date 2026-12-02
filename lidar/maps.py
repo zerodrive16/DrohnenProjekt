@@ -113,6 +113,12 @@ class LayerMap:
                 print(f"Neue Schicht: {k * LAYER_H:.2f} - {(k + 1) * LAYER_H:.2f} m")
             self.layers[k].update(pose, pts_world[m])
 
+    def shift(self, dz):
+        """Boden neu festgelegt: alle Schichten um dz verschieben (auf eine Schichtdicke gerundet)."""
+        k = int(round(dz / LAYER_H))
+        if k:
+            self.layers = {i + k: g for i, g in self.layers.items()}
+
     def points(self):
         """-> (N,3) Punkte aller belegten Zellen, z = Schichtmitte."""
         out = []
@@ -125,24 +131,36 @@ class LayerMap:
             out.append(np.column_stack((x, y, np.full(len(xs), (k + 0.5) * LAYER_H))))
         return np.vstack(out) if out else np.zeros((0, 3))
 
-    def save(self, prefix):
+    def save(self, prefix, floor=None):
+        """floor = (N,3) Bodenpunkte (ground.py) -> zusätzlich <prefix>_boden.ply und
+        <prefix>_mit_boden.ply. <prefix>.ply enthält nur die vom LiDAR gesehenen Flächen."""
         pts = self.points()
         if len(pts) == 0:
             print("Keine 3D-Punkte zum Speichern.")
             return
-        z = pts[:, 2]
-        span = max(z.max() - z.min(), 1e-6)
-        rgb = cv2.applyColorMap(((z - z.min()) / span * 255).astype(np.uint8)[:, None],
-                                cv2.COLORMAP_TURBO)[:, 0, ::-1]
-        with open(prefix + ".ply", "w") as f:
-            f.write("ply\nformat ascii 1.0\n"
-                    f"element vertex {len(pts)}\n"
-                    "property float x\nproperty float y\nproperty float z\n"
-                    "property uchar red\nproperty uchar green\nproperty uchar blue\n"
-                    "end_header\n")
-            for (x, y, zz), (r, g, b) in zip(pts, rgb):
-                f.write(f"{x:.3f} {y:.3f} {zz:.3f} {r} {g} {b}\n")
+        write_ply(prefix + ".ply", pts)
+        if floor is not None and len(floor):
+            write_ply(prefix + "_boden.ply", floor)
+            write_ply(prefix + "_mit_boden.ply", np.vstack((pts, floor)))
         for k, g in self.layers.items():         # jede Schicht auch als Bild
             h = k * LAYER_H
             g.save(f"{prefix}_schicht_{'m' if h < 0 else ''}{abs(h):.2f}m", [])
-        print(f"3D-Punktwolke: {prefix}.ply ({len(pts)} Punkte, {len(self.layers)} Schichten)")
+        print(f"3D-Punktwolke: {prefix}.ply ({len(pts)} Punkte, {len(self.layers)} Schichten)"
+              + (f", Boden: {prefix}_boden.ply / _mit_boden.ply ({len(floor)} Punkte)"
+                 if floor is not None and len(floor) else ""))
+
+
+def write_ply(path, pts):
+    """Punktwolke als ASCII-PLY, nach Höhe eingefärbt."""
+    z = pts[:, 2]
+    span = max(z.max() - z.min(), 1e-6)
+    rgb = cv2.applyColorMap(((z - z.min()) / span * 255).astype(np.uint8)[:, None],
+                            cv2.COLORMAP_TURBO)[:, 0, ::-1]
+    with open(path, "w") as f:
+        f.write("ply\nformat ascii 1.0\n"
+                f"element vertex {len(pts)}\n"
+                "property float x\nproperty float y\nproperty float z\n"
+                "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+                "end_header\n")
+        for (x, y, zz), (r, g, b) in zip(pts, rgb):
+            f.write(f"{x:.3f} {y:.3f} {zz:.3f} {r} {g} {b}\n")

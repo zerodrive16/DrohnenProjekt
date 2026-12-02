@@ -95,6 +95,32 @@ Geprüft wird:
 
 Nach jeder Änderung an config.py oder slam.py einmal laufen lassen.
 
+## Boden und Tische (Höhenmesser)
+
+Läuft automatisch, sobald der Pi mit --mav Höhenmesser-Daten schickt (auch beim Abspielen
+von .bin-Aufnahmen). Fliegt die Drohne über einen Tisch, misst der Höhenmesser schlagartig
+weniger. Ein Sprung über 25 cm zwischen zwei Scans gilt als Kante: Die Fläche darunter ist
+höher geworden, die Drohne nicht (siehe ground.py).
+
+- Die 3D-Karte nutzt die Höhe über dem Startboden. Über dem Tisch rutschen die Wände also
+  nicht mehr um die Tischhöhe nach unten.
+- Live-Fenster: Überflogene erhöhte Flächen sind orange, die Statuszeile zeigt „darunter 0.75 m“.
+- Beim Speichern entstehen zusätzlich:
+    karte_boden.png        Karte, überflogene Flächen nach Höhe eingefärbt
+    karte_objekte.csv      erkannte Tische/Kisten: Position, Höhe, überflogene Größe
+    karte3d_boden.ply      (3D) Boden als Punktwolke (freie Fläche = 0 m, Tische auf ihrer Höhe)
+    karte3d_mit_boden.ply  (3D) Wände + Boden zusammen; die 3D-Ansicht (v) zeigt beides
+- Einstellungen: config.py, Abschnitt „Boden und Tische“ (GROUND_STEP, OBJECT_MIN_H, ...)
+
+Start nicht auf dem Boden (z. B. vom Tisch): Die Startfläche gilt zuerst als Boden. Sobald die
+Drohne über eine tiefere Fläche fliegt (3 Scans lang), wird diese zum Boden und alle Höhen
+werden nachträglich korrigiert (3D-Schichten auf ±5 cm). Kennt man die Starthöhe, gibt man
+sie an: python main.py ... --start-hoehe 0.75 (dann keine Automatik).
+
+Grenzen: Erkannt wird nur, was überflogen wurde. Höhenmesser mit
+breitem Messfleck (z. B. VL53L1X) gleiten über die Kante statt zu springen und erkennen
+Tische deshalb schlecht. TF-Luna, TFmini oder LightWare funktionieren gut.
+
 ## Hindernisvermeidung (LiDAR -> Flugcontroller)
 
 pi_streamer.py schickt mit --mav automatisch die kürzesten Abstände in 72 Richtungen

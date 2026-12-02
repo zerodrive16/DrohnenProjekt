@@ -15,6 +15,8 @@ Optionen:
     --auto SEK            (3D) alle SEK Sekunden eine Ebene höher, ohne Höhenmesser
     --step M              (3D) Höhenschritt pro Ebene, Standard 0.10 m
     --times N             (3D, mit --auto) bei der N-ten Erhöhung endet der Scan und wird gespeichert
+    --start-hoehe M       Höhe der Startfläche über dem Boden (z. B. 0.75 = Start vom Tisch);
+                          ohne Angabe: Startfläche = Boden, bis eine tiefere Fläche überflogen wird
     --no-fc               Gierwinkel des Flugcontrollers NICHT nutzen (Standard: nutzen, wenn vorhanden)
     --record DATEI.pkl    Rohdaten aufzeichnen (bei LiDAR am Pi zeichnet der Pi ohnehin auf)
     --save NAME           Dateiname; Standard: karten/<datum_zeit>/karte bzw. karte3d
@@ -26,6 +28,7 @@ Tasten im Fenster:
     3D zusätzlich:   + / - = Höhe ±Schritt    p = Höhe 0    v = 3D-Ansicht
 """
 import argparse
+import os
 import pickle
 import queue
 import threading
@@ -37,7 +40,8 @@ import numpy as np
 import protocol
 from config import DRAW_HZ, HEIGHT_STEP, START_HEIGHT, USE_FC
 from maps import LayerMap, output_paths
-from slam import Mapper, sensor_height
+from ground import GroundMap, GroundTracker
+from slam import Mapper
 from sources import find_port, replay_source, udp_source, usb_source
 from viz import draw, show_3d
 
@@ -77,6 +81,9 @@ def parse_args():
     ap.add_argument("--times", type=int, metavar="N",
                     help="(3D, mit --auto) bei der N-ten Erhöhung endet der Scan und wird gespeichert "
                          "(= N Ebenen; Standard: unbegrenzt)")
+    ap.add_argument("--start-hoehe", type=float, metavar="M",
+                    help="Höhe der Startfläche über dem Boden in m (z. B. 0.75 = Start vom Tisch). "
+                         "Ohne Angabe automatisch: tiefste überflogene Fläche = Boden")
     ap.add_argument("--no-fc", action="store_true", help="Gierwinkel des Flugcontrollers nicht nutzen")
     args = ap.parse_args()
     if args.auto and not args.three_d:
@@ -90,6 +97,9 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if args.replay and not os.path.isfile(args.replay):
+        raise SystemExit(f"Aufnahme nicht gefunden: {os.path.abspath(args.replay)}\n"
+                         "Pfad zur Datei angeben, z. B. --replay C:\\Users\\...\\scan_XXXX.bin")
     args.save, args.record = output_paths(args.save, args.record, "karte3d" if args.three_d else "karte")
 
     q = queue.Queue(maxsize=50 if args.replay else 0)
@@ -108,6 +118,7 @@ def main():
     use_fc = USE_FC and not args.no_fc
     mp = Mapper(use_fc=use_fc)
     layers = LayerMap() if args.three_d else None
+    tracker, gmap = GroundTracker(args.start_hoehe), GroundMap()   # Boden/Tische aus dem Höhenmesser
     record = [] if args.record else None
     height = START_HEIGHT                        # Höhe per Taste/--auto (3D, ohne Höhenmesser)
     t_draw, t_last, hz = 0.0, time.time(), 0.0
@@ -137,10 +148,22 @@ def main():
                 break
             t, ang, dist, inten, extra = item
             sens = extra if isinstance(extra, dict) else None
+            edges_before = tracker.n_edges
+            h_lidar, ground = tracker.update(t, sens)    # Höhe über dem Startboden, Fläche darunter
+            if tracker.last_shift:                       # Start war nicht auf dem Boden
+                gmap.shift(tracker.last_shift)
+                if layers is not None:
+                    layers.shift(tracker.last_shift)
+                print(f"Boden liegt tiefer als der Start: alle Höhen um {tracker.last_shift:+.2f} m "
+                      f"korrigiert (Startfläche {tracker.total_shift:.2f} m über dem Boden)")
+            elif tracker.n_edges > edges_before:
+                print(f"Kante unter der Drohne: Fläche jetzt {ground:.2f} m über dem Boden"
+                      + (" (zurück auf dem Boden)" if ground == 0.0 else "")
+                      + (" - tiefer als der Start, wird geprüft" if ground < 0 else ""))
 
             # Höhe dieses Scans (nur 3D): Höhenmesser > gespeicherte Höhe (.pkl) > Taste/--auto
             if args.three_d:
-                hz_sens = sensor_height(sens)
+                hz_sens = h_lidar
                 if hz_sens is not None:
                     z = hz_sens
                 elif args.replay and sens is None:
@@ -152,8 +175,10 @@ def main():
 
             n_before = len(mp.traj)
             world = mp.process(ang, dist, sens)
-            if layers is not None and len(mp.traj) > n_before:   # angenommener Scan -> 3D-Schichten
-                layers.update(z, mp.pose, world, mp.last_zrel)
+            if len(mp.traj) > n_before:                          # angenommener Scan
+                gmap.add(mp.pose, ground)
+                if layers is not None:
+                    layers.update(z, mp.pose, world, mp.last_zrel)
 
             now = time.time()
             hz = 0.9 * hz + 0.1 / max(now - t_last, 1e-3)
@@ -181,7 +206,8 @@ def main():
             fc = "  FC-Gier" if (use_fc and mp.fc_yaw_ref is not None) else ""
             info = (f"match={mp.last_ratio:.0%}  {hz:.1f} Hz  verworfen={mp.n_rejected}{tilt}{fc}"
                     + (f"  Rueckstand={backlog}" if backlog > 2 else "")
-                    + (f"  UDP-Verlust={stats['lost']}" if args.udp else ""))
+                    + (f"  UDP-Verlust={stats['lost']}" if args.udp else "")
+                    + (f"  darunter {ground:.2f} m" if ground is not None and ground != 0.0 else ""))
             if args.three_d:
                 info = f"Hoehe {z:.2f} m  Schichten {len(layers.layers)}  " + info
                 if args.auto:
@@ -189,15 +215,16 @@ def main():
                     info += f"  {'Ende' if last_step else 'naechste Ebene'} in {rest:.0f} s"
             info += f"  {state}"
             title = "LiDAR-Karte 3D (Draufsicht)" if args.three_d else "LiDAR-Karte"
-            cv2.imshow(title, draw(mp.grid, mp.pose, mp.traj, world, info))
+            cv2.imshow(title, draw(mp.grid, mp.pose, mp.traj, world, info, gmap.raised()))
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
             if key == ord("s"):
-                save(args, mp, layers)
+                save(args, mp, layers, gmap)
             if key == ord("r"):
                 mp = Mapper(use_fc=use_fc)
                 layers = LayerMap() if args.three_d else None
+                tracker, gmap = GroundTracker(args.start_hoehe), GroundMap()
                 print("Karte zurückgesetzt")
             if args.three_d:
                 if key in (ord("+"), ord("=")):
@@ -213,29 +240,33 @@ def main():
                     t_level = now
                     print("Höhe: 0.00 m")
                 if key == ord("v"):
-                    show_3d(layers.points(), np.array(mp.traj)[:, :2] if mp.traj else None)
+                    show_3d(layers.points(), np.array(mp.traj)[:, :2] if mp.traj else None,
+                            gmap.floor_points(mp.grid))
     except KeyboardInterrupt:
         pass
     finally:
         stop.set()
         print(f"{mp.n_scans} Scans verarbeitet, {mp.n_rejected} verworfen, {mp.n_tilt} wegen Neigung verworfen"
               + (f", FC-Gierwinkel bei {mp.n_fc_used} Scans genutzt" if mp.n_fc_used else ""))
-        save(args, mp, layers)
+        save(args, mp, layers, gmap)
         if record:
             with open(args.record, "wb") as f:
                 pickle.dump(record, f)
             print(f"Rohdaten: {args.record} ({len(record)} Scans)")
         cv2.destroyAllWindows()
         if args.three_d and not args.no_gui and layers.layers:
-            show_3d(layers.points(), np.array(mp.traj)[:, :2] if mp.traj else None)
+            show_3d(layers.points(), np.array(mp.traj)[:, :2] if mp.traj else None,
+                    gmap.floor_points(mp.grid))
 
 
-def save(args, mp, layers):
+def save(args, mp, layers, gmap):
     if layers is None:
         mp.grid.save(args.save, mp.traj)
+        gmap.save(args.save, mp.grid)
     else:
         mp.grid.save(args.save + "_2d", mp.traj)
-        layers.save(args.save)
+        gmap.save(args.save, mp.grid)
+        layers.save(args.save, gmap.floor_points(mp.grid))
 
 
 if __name__ == "__main__":
